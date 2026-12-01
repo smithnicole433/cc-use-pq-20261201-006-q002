@@ -152,24 +152,27 @@ def create(
 
 
 def approve(tx: Transaction, actor: StaffActor, *, site: str, permit_id: str) -> dict:
-    actor.role(tx, site, "reviewer")
     permit = fetch(tx, site, permit_id)
     if mark_expired(tx, permit):
         raise expired("permit_expired", "领用申请已经过期")
     if permit["state"] != "submitted":
         raise conflict("permit_not_submitted", "申请已处理，无法再次签发领用码")
+    authority = actor.review_authority(tx, site, permit["kind"])
+    if authority is None:
+        raise forbidden()
     if permit["requested_by"] == actor.username:
         raise conflict("separate_reviewer_required", "经办与复核必须由不同人员完成")
+    loan_id = authority["loan_id"]
     code = crypto.lookup_code()
     digest = tx.secrets.index("pickup", code)
     tx.execute(
-        "UPDATE permit SET state='approved', reviewed_by=?, pickup_digest=?, expires_at=?, updated_at=? "
-        "WHERE permit_id=?",
-        (actor.username, digest, tx.now + PICKUP_AGE, tx.now, permit_id),
+        "UPDATE permit SET state='approved', reviewed_by=?, review_loan_id=?, pickup_digest=?, "
+        "expires_at=?, updated_at=? WHERE permit_id=?",
+        (actor.username, loan_id, digest, tx.now + PICKUP_AGE, tx.now, permit_id),
     )
     audit.record(
         tx, "permit_approved", actor=actor.username, subject=permit["member_id"], site=site,
-        detail={"permit_id": permit_id},
+        detail={"permit_id": permit_id, "review_basis": authority["basis"], "review_loan_id": loan_id},
     )
     return {**read_view(fetch(tx, site, permit_id)), "pickup_code": code}
 
@@ -189,9 +192,24 @@ def cancel(tx: Transaction, actor: StaffActor, *, site: str, permit_id: str) -> 
 
 
 def queue(tx: Transaction, actor: StaffActor, *, site: str, after: str, limit: int, state: str | None) -> dict:
-    actor.role(tx, site, "clerk", "reviewer")
+    loan_kinds = None
+    if actor.assignment(tx, site) is None:
+        loan_kinds = [
+            row["kind"]
+            for row in tx.rows(
+                "SELECT DISTINCT kind FROM staff_loan JOIN site ON site.code=staff_loan.site "
+                "WHERE username=? AND staff_loan.site=? AND site.enabled=1 AND ended_at IS NULL "
+                "AND starts_at<=? AND ends_at>?",
+                (actor.username, site, tx.now, tx.now),
+            )
+        ]
+        if not loan_kinds:
+            raise forbidden()
     query = "SELECT * FROM permit WHERE site=? AND permit_id>?"
-    params = [site, after]
+    params: list = [site, after]
+    if loan_kinds is not None:
+        query += " AND kind IN (%s)" % ", ".join("?" for _ in loan_kinds)
+        params.extend(loan_kinds)
     if state is not None:
         visibility = {
             "submitted": "state='submitted' AND expires_at>?",

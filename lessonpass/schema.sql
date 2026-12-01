@@ -23,6 +23,23 @@ CREATE TABLE IF NOT EXISTS staff_assignment (
     PRIMARY KEY (username, site)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS staff_loan (
+    loan_id TEXT PRIMARY KEY,
+    username TEXT NOT NULL REFERENCES staff(username),
+    site TEXT NOT NULL REFERENCES site(code),
+    kind TEXT NOT NULL CHECK(kind IN ('initial', 'recovery')),
+    starts_at INTEGER NOT NULL CHECK(starts_at >= 0),
+    ends_at INTEGER NOT NULL CHECK(ends_at > starts_at),
+    created_by TEXT NOT NULL REFERENCES staff(username),
+    created_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    end_reason TEXT,
+    CHECK((ended_at IS NULL) = (end_reason IS NULL))
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS active_staff_loans ON staff_loan(username, site, kind)
+WHERE ended_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS member (
     member_id TEXT PRIMARY KEY,
     display_name TEXT NOT NULL,
@@ -105,6 +122,7 @@ CREATE TABLE IF NOT EXISTS permit (
     reason TEXT NOT NULL,
     requested_by TEXT NOT NULL REFERENCES staff(username),
     reviewed_by TEXT REFERENCES staff(username),
+    review_loan_id TEXT REFERENCES staff_loan(loan_id),
     state TEXT NOT NULL CHECK(state IN ('submitted', 'approved', 'cancelled', 'collected', 'expired')),
     pickup_digest TEXT UNIQUE,
     failed_pickups INTEGER NOT NULL DEFAULT 0 CHECK(failed_pickups >= 0),

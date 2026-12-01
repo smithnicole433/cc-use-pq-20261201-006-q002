@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from . import audit, desk, directory, intake, interventions, protocol as p, sessions, signin, throttle
+from . import audit, desk, directory, intake, interventions, loans, protocol as p, sessions, signin, throttle
 from .storage import Store, Transaction
 
 AUTH_STAFF = "staff"
@@ -119,6 +119,24 @@ OPERATIONS = {
     "staff/unassign": Operation(AUTH_STAFF, remove_assignment, {
         "username": p.USERNAME,
         "site": p.SITE,
+    }),
+    "loans/create": Operation(AUTH_STAFF, loans.create_loan, {
+        "username": p.USERNAME,
+        "site": p.SITE,
+        "kind": p.PERMIT_KIND,
+        "starts_at": p.TIMESTAMP,
+        "ends_at": p.TIMESTAMP,
+    }, 201),
+    "loans/end": Operation(AUTH_STAFF, loans.end_loan, {
+        "loan_id": p.ID,
+        "reason": p.REASON,
+    }),
+    "loans/list": Operation(AUTH_STAFF, loans.list_loans, {
+        "after": AFTER_ID,
+        "limit": PAGE_SIZE,
+        "site": p.OptionalField(p.SITE, None),
+        "username": p.OptionalField(p.USERNAME, None),
+        "active": p.OptionalField(p.truth, None),
     }),
     "sites/create": Operation(AUTH_STAFF, directory.add_site, {
         "site": p.SITE,

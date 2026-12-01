@@ -23,7 +23,8 @@ def verify_snapshot(db: sqlite3.Connection) -> dict:
     if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise RuntimeError("数据库存在丢失的引用")
     counts = {}
-    for table in ("site", "staff", "member", "registration", "terminal", "permit", "intake", "audit"):
+    for table in ("site", "staff", "member", "registration", "terminal", "permit", "intake",
+                  "staff_loan", "audit"):
         counts[table] = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
     return counts
 
@@ -106,6 +107,10 @@ def quarantine(store: Store, owner_password: str) -> dict:
         staff = tx.rows("SELECT username FROM staff ORDER BY username")
         for worker in staff:
             sessions.close_staff(tx, worker["username"], reason)
+        loan_count = tx.execute(
+            "UPDATE staff_loan SET ended_at=?, end_reason=? WHERE ended_at IS NULL",
+            (tx.now, reason),
+        ).rowcount
         sites = tx.rows("SELECT code FROM site ORDER BY code")
         for site in sites:
             sessions.close_seats(tx, reason, site=site["code"])
@@ -123,9 +128,14 @@ def quarantine(store: Store, owner_password: str) -> dict:
         throttle.clear(tx, throttle.STAFF_TOTAL, "all")
         sequence = audit.record(
             tx, reason, actor="system", subject=owner["username"],
-            detail={"sites_closed": len(sites), "staff_accounts": len(staff)},
+            detail={"sites_closed": len(sites), "staff_accounts": len(staff), "staff_loans_ended": loan_count},
         )
-    return {"owner": owner["username"], "audit_sequence": sequence, "sites_closed": len(sites)}
+    return {
+        "owner": owner["username"],
+        "audit_sequence": sequence,
+        "sites_closed": len(sites),
+        "staff_loans_ended": loan_count,
+    }
 
 
 def restore(

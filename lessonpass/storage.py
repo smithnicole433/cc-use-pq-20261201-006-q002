@@ -10,7 +10,7 @@ from pathlib import Path
 from .crypto import Secrets
 from .protocol import Denied, Problem
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_UNIX_TIME = 253402300799
 
 
@@ -52,11 +52,13 @@ class Store:
         db = self.connection(create=True)
         try:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, SCHEMA_VERSION):
+            if version not in (0, 1, SCHEMA_VERSION):
                 raise RuntimeError("数据库结构版本不受支持")
             db.execute("PRAGMA journal_mode = WAL")
             schema = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
             db.executescript("BEGIN IMMEDIATE;\n" + schema)
+            if version == 1:
+                self._migrate_v1(db)
             proof = self.secrets.index("database", "lessonpass-v1")
             db.execute("INSERT OR IGNORE INTO service_settings VALUES ('key_check', ?)", (proof,))
             self._check_key(db)
@@ -64,6 +66,11 @@ class Store:
             db.commit()
         finally:
             db.close()
+
+    def _migrate_v1(self, db: sqlite3.Connection) -> None:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(permit)")}
+        if "review_loan_id" not in columns:
+            db.execute("ALTER TABLE permit ADD COLUMN review_loan_id TEXT REFERENCES staff_loan(loan_id)")
 
     def _check_key(self, db: sqlite3.Connection) -> None:
         check = db.execute("SELECT value FROM service_settings WHERE setting='key_check'").fetchone()

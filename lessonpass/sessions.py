@@ -22,16 +22,35 @@ class StaffActor:
         if not self.owner:
             raise forbidden()
 
-    def role(self, tx: Transaction, site: str, *roles: str) -> str:
-        grant = tx.one(
+    def assignment(self, tx: Transaction, site: str) -> Row | None:
+        return tx.one(
             "SELECT staff_assignment.role FROM staff_assignment "
             "JOIN site ON site.code=staff_assignment.site "
             "WHERE username=? AND site.code=? AND site.enabled=1",
             (self.username, site),
         )
+
+    def role(self, tx: Transaction, site: str, *roles: str) -> str:
+        grant = self.assignment(tx, site)
         if grant is None or (roles and grant["role"] not in roles):
             raise forbidden()
         return grant["role"]
+
+    def review_authority(self, tx: Transaction, site: str, kind: str) -> dict | None:
+        """复核资格以确认时刻为准：永久复核角色优先，否则查找生效中的借调。"""
+        grant = self.assignment(tx, site)
+        if grant is not None and grant["role"] == "reviewer":
+            return {"basis": "assignment", "loan_id": None}
+        loan = tx.one(
+            "SELECT loan_id FROM staff_loan "
+            "JOIN site ON site.code=staff_loan.site "
+            "WHERE username=? AND staff_loan.site=? AND kind=? AND site.enabled=1 "
+            "AND ended_at IS NULL AND starts_at<=? AND ends_at>?",
+            (self.username, site, kind, tx.now, tx.now),
+        )
+        if loan is None:
+            return None
+        return {"basis": "loan", "loan_id": loan["loan_id"]}
 
 
 @dataclass(frozen=True)
